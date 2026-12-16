@@ -16,8 +16,13 @@ function Step2Interview({ interviewData, onFinish }) {
   const [isIntroPhase, setIsIntroPhase] = useState(true);
 
   const [isMicOn, setIsMicOn] = useState(true);
-  const recognitionRef = useRef(null);
-  const [isAIPlaying, setIsAIPlaying] = useState(false);
+const recognitionRef = useRef(null);
+
+const isListeningRef = useRef(false);
+const isMicOnRef = useRef(true);
+const isAIPlayingRef = useRef(false);
+
+const [isAIPlaying, setIsAIPlaying] = useState(false);
 
   const [currentIndex, setCurrentIndex] = useState(0);
   const [answer, setAnswer] = useState("");
@@ -107,27 +112,43 @@ function Step2Interview({ interviewData, onFinish }) {
       utterance.volume = 1;
 
       utterance.onstart = () => {
-        setIsAIPlaying(true);
-        stopMic()
-        videoRef.current?.play();
-      };
+
+  setIsAIPlaying(true);
+  isAIPlayingRef.current = true;
+
+  stopMic();
+
+  videoRef.current?.play();
+};
 
 
       utterance.onend = () => {
-        videoRef.current?.pause();
-        videoRef.current.currentTime = 0;
-        setIsAIPlaying(false);
 
+  videoRef.current?.pause();
 
+  if (videoRef.current) {
+    videoRef.current.currentTime = 0;
+  }
 
-        if (isMicOn) {
-          startMic();
-        }
-        setTimeout(() => {
-          setSubtitle("");
-          resolve();
-        }, 300);
-      };
+  setIsAIPlaying(false);
+  isAIPlayingRef.current = false;
+
+  if (isMicOnRef.current) {
+
+    setTimeout(() => {
+      startMic();
+    }, 500);
+
+  }
+
+  setTimeout(() => {
+
+    setSubtitle("");
+
+    resolve();
+
+  }, 300);
+};
 
 
       setSubtitle(text);
@@ -202,47 +223,329 @@ function Step2Interview({ interviewData, onFinish }) {
 }, [currentIndex]);
 
 
-  useEffect(() => {
-    if (!("webkitSpeechRecognition" in window)) return;
+ // ================= SPEECH RECOGNITION =================
 
-    const recognition = new window.webkitSpeechRecognition();
-    recognition.lang = "en-US";
-    recognition.continuous = true;
-    recognition.interimResults = false;
+useEffect(() => {
 
-    recognition.onresult = (event) => {
+  const SpeechRecognition =
+    window.SpeechRecognition || window.webkitSpeechRecognition;
+
+  if (!SpeechRecognition) {
+    console.error(
+      "❌ Speech Recognition is not supported in this browser."
+    );
+
+    alert(
+      "Speech recognition is not supported. Please use Google Chrome."
+    );
+
+    return;
+  }
+
+  const recognition = new SpeechRecognition();
+
+  recognition.lang = "en-US";
+  recognition.continuous = true;
+  recognition.interimResults = true;
+  recognition.maxAlternatives = 1;
+
+
+  // ---------------- START ----------------
+
+  recognition.onstart = () => {
+    console.log("🎤 Microphone started");
+
+    isListeningRef.current = true;
+  };
+
+
+  // ---------------- RESULT ----------------
+
+  recognition.onresult = (event) => {
+
+    let finalTranscript = "";
+
+    for (
+      let i = event.resultIndex;
+      i < event.results.length;
+      i++
+    ) {
+
       const transcript =
-        event.results[event.results.length - 1][0].transcript;
+        event.results[i][0].transcript;
 
-      setAnswer((prev) => prev + " " + transcript);
-    };
+      if (event.results[i].isFinal) {
+        finalTranscript += transcript;
+      }
+    }
 
-    recognitionRef.current = recognition;
+    if (finalTranscript.trim()) {
 
-  }, []);
+      console.log(
+        "📝 Speech converted:",
+        finalTranscript
+      );
 
+      setAnswer((prev) => {
 
-  const startMic = () => {
-    if (recognitionRef.current && !isAIPlaying) {
-      try {
-        recognitionRef.current.start();
-      } catch { }
+        const oldAnswer = prev.trim();
+
+        if (!oldAnswer) {
+          return finalTranscript.trim();
+        }
+
+        return (
+          oldAnswer +
+          " " +
+          finalTranscript.trim()
+        );
+
+      });
     }
   };
 
-  const stopMic = () => {
-    if (recognitionRef.current) {
-      recognitionRef.current.stop();
+
+  // ---------------- ERROR ----------------
+
+  recognition.onerror = (event) => {
+
+    console.error(
+      "❌ Speech recognition error:",
+      event.error
+    );
+
+    isListeningRef.current = false;
+
+    if (event.error === "not-allowed") {
+
+      alert(
+        "Microphone permission denied. Please allow microphone access."
+      );
+
+      return;
+    }
+
+    if (event.error === "audio-capture") {
+
+      alert(
+        "No microphone detected. Please check your microphone."
+      );
+
+      return;
+    }
+
+    if (event.error === "service-not-allowed") {
+
+      alert(
+        "Speech recognition service is not allowed."
+      );
+
+      return;
+    }
+
+    if (event.error === "no-speech") {
+
+      console.log(
+        "No speech detected."
+      );
     }
   };
-  const toggleMic = () => {
-    if (isMicOn) {
-      stopMic();
-    } else {
+
+
+  // ---------------- END ----------------
+
+  recognition.onend = () => {
+
+    console.log(
+      "🎤 Speech recognition ended"
+    );
+
+    isListeningRef.current = false;
+
+    // Restart ONLY when microphone should remain ON
+    if (
+      isMicOnRef.current &&
+      !isAIPlayingRef.current
+    ) {
+
+      console.log(
+        "🔄 Restarting microphone..."
+      );
+
+      setTimeout(() => {
+
+        if (
+          isMicOnRef.current &&
+          !isAIPlayingRef.current &&
+          !isListeningRef.current
+        ) {
+
+          try {
+
+            recognition.start();
+
+          } catch (error) {
+
+            console.log(
+              "Restart skipped:",
+              error.message
+            );
+
+          }
+        }
+
+      }, 500);
+    }
+  };
+
+
+  recognitionRef.current = recognition;
+
+
+  // Cleanup
+
+  return () => {
+
+    isMicOnRef.current = false;
+
+    try {
+      recognition.stop();
+    } catch (error) {
+      console.log(
+        "Recognition cleanup:",
+        error.message
+      );
+    }
+
+    recognitionRef.current = null;
+    isListeningRef.current = false;
+
+  };
+
+}, []); // ⭐ VERY IMPORTANT
+
+
+
+// ================= START MICROPHONE =================
+
+const startMic = () => {
+
+  const recognition =
+    recognitionRef.current;
+
+  if (!recognition) {
+
+    console.error(
+      "❌ Speech recognition is not initialized."
+    );
+
+    return;
+  }
+
+  if (isAIPlayingRef.current) {
+
+    console.log(
+      "AI is speaking. Microphone will not start."
+    );
+
+    return;
+  }
+
+  if (isListeningRef.current) {
+
+    console.log(
+      "🎤 Microphone already running."
+    );
+
+    return;
+  }
+
+  try {
+
+    isMicOnRef.current = true;
+
+    recognition.start();
+
+    console.log(
+      "🎤 Starting microphone..."
+    );
+
+  } catch (error) {
+
+    console.log(
+      "Microphone start error:",
+      error.message
+    );
+
+  }
+};
+
+
+
+// ================= STOP MICROPHONE =================
+
+const stopMic = () => {
+
+  const recognition =
+    recognitionRef.current;
+
+  if (!recognition) return;
+
+  // Prevent onend from restarting
+  isMicOnRef.current = false;
+
+  isListeningRef.current = false;
+
+  try {
+
+    recognition.stop();
+
+    console.log(
+      "🎤 Microphone stopped"
+    );
+
+  } catch (error) {
+
+    console.log(
+      "Microphone stop error:",
+      error.message
+    );
+
+  }
+};
+
+
+
+// ================= TOGGLE MICROPHONE =================
+
+const toggleMic = () => {
+
+  if (isMicOnRef.current) {
+
+    // TURN OFF
+
+    isMicOnRef.current = false;
+
+    setIsMicOn(false);
+
+    stopMic();
+
+  } else {
+
+    // TURN ON
+
+    isMicOnRef.current = true;
+
+    setIsMicOn(true);
+
+    setTimeout(() => {
+
       startMic();
-    }
-    setIsMicOn(!isMicOn);
-  };
+
+    }, 200);
+
+  }
+};
 
 
   const submitAnswer = async () => {
